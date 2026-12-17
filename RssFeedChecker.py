@@ -28,9 +28,9 @@ if TYPE_CHECKING:
 
 class RssChecker:
     RECORD_DIR = os.path.expanduser("~/.rss_checker")
-    # 問題がこの回数続いたら報告する。一瞬の障害 (通信の瞬断など) は報告せず、
-    # 次の確認で取り直す
-    REPORT_AFTER_REPEATS = 2
+    # 問題がこの回数続いたら報告する。確認は毎分なので、数分で直る一時的な障害
+    # (通信の瞬断やサーバーの再起動など) は報告せず、次の確認で取り直す
+    REPORT_AFTER_REPEATS = 5
 
     def __init__(self, name: str, url: str, send_channel_id: int):
         self.name = name
