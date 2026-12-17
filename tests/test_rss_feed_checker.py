@@ -25,6 +25,8 @@ from RssFeedChecker import (
 
 FEED_URL = "https://example.invalid/feed.rss"
 CHANNEL_ID = 12345
+# 問題が報告されるまでに続く必要のある回数
+REPEATS = RssChecker.REPORT_AFTER_REPEATS
 
 
 def build_rss(items: list) -> str:
@@ -212,11 +214,10 @@ class Test_get_new_items:
         session = FakeClientSession(FakeResponse(200, "<rss><不正なXML>"))
 
         with caplog.at_level(logging.WARNING):
-            # 問題は2回続いてから報告する
-            await checker.get_new_items(as_session(session), 5)
-            new_items = await checker.get_new_items(as_session(session), 5)
+            # 問題は規定の回数続いてから報告する
+            for _ in range(REPEATS):
+                assert await checker.get_new_items(as_session(session), 5) == []
 
-        assert new_items == []
         assert caplog.records
 
 
@@ -499,8 +500,8 @@ class Test_checker_task:
         cog = make_cog((broken, broken_channel), (healthy, healthy_channel))
 
         with caplog.at_level(logging.WARNING):
-            await RssCheckCog.checker_task.coro(cog)
-            await RssCheckCog.checker_task.coro(cog)
+            for _ in range(REPEATS * 2):
+                await RssCheckCog.checker_task.coro(cog)
 
         assert broken_channel.sent == []
         assert healthy_channel.sent == ["記事3", "記事2", "記事1"]
@@ -518,24 +519,23 @@ class Test_問題の報告:
         ok = FakeClientSession(FakeResponse(200, build_rss(ITEMS)))
 
         with caplog.at_level(logging.WARNING):
-            await checker.get_new_items(as_session(not_found), 5)
-            await checker.get_new_items(as_session(not_found), 5)
-            await checker.get_new_items(as_session(ok), 5)
-            await checker.get_new_items(as_session(ok), 5)
+            for session in [not_found] * (REPEATS * 2) + [ok] * 2:
+                await checker.get_new_items(as_session(session), 5)
 
         assert caplog.messages == [
             "フィード: フィードを取得できません (HTTP 404)",
             "フィード: 復旧しました",
         ]
 
-    async def test_一度だけの問題は報告しない(self, caplog):
+    async def test_規定の回数続かない問題は報告しない(self, caplog):
         checker = make_checker(name="フィード")
         not_found = FakeClientSession(FakeResponse(404))
         ok = FakeClientSession(FakeResponse(200, build_rss(ITEMS)))
 
         with caplog.at_level(logging.WARNING):
-            await checker.get_new_items(as_session(not_found), 5)
-            await checker.get_new_items(as_session(ok), 5)
+            # 間に成功を挟めば、失敗の合計が規定の回数を超えても報告しない
+            for session in ([not_found] * (REPEATS - 1) + [ok]) * 2:
+                await checker.get_new_items(as_session(session), 5)
 
         assert caplog.messages == []
 
@@ -545,7 +545,7 @@ class Test_問題の報告:
         unavailable = FakeClientSession(FakeResponse(503))
 
         with caplog.at_level(logging.WARNING):
-            for session in (skipping, unavailable, unavailable, skipping, skipping):
+            for session in [skipping] + [unavailable] * REPEATS + [skipping] * 2:
                 await checker.get_new_items(as_session(session), 5)
 
         assert caplog.messages == [
@@ -560,7 +560,8 @@ class Test_問題の報告:
         checker = make_checker(name="フィード")
 
         with caplog.at_level(logging.WARNING):
-            for status in (502, 503, 502, 503, 502):
+            # 規定の回数目がちょうど 503 になるようにし、その後も規定の回数失敗を続ける
+            for status in [502] * (REPEATS - 1) + [503] + [502] * REPEATS:
                 session = FakeClientSession(FakeResponse(status))
                 await checker.get_new_items(as_session(session), 5)
 
@@ -572,7 +573,7 @@ class Test_問題の報告:
         broken = FakeClientSession(FakeResponse(200, "<rss><不正なXML>"))
 
         with caplog.at_level(logging.WARNING):
-            for session in (not_found, not_found, broken, broken):
+            for session in [not_found] * REPEATS + [broken] * REPEATS:
                 await checker.get_new_items(as_session(session), 5)
 
         assert caplog.messages == [
